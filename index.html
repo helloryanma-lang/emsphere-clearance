@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; frame-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,"><title>加密分享</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#193748;font:16px/1.7 system-ui,sans-serif;background:#f3f7f6;min-height:100dvh;display:grid;place-items:center}main{max-width:450px;width:92%;padding:32px;background:#fff;border:1px solid #d4e3e1;border-top:4px solid #006c61}h1{font-size:24px;margin:0}p{color:#405e70}input,button{font:inherit;padding:10px 12px;border:1px solid #8daea9;border-radius:5px;width:100%}button{background:#006c61;color:white;margin-top:14px;cursor:pointer}iframe{border:0;position:fixed;width:100%;height:100%;inset:0;background:#fff}label{display:block;margin-bottom:6px}
+</style></head><body>
+<main><h1>加密分享</h1><p id="status" role="status">请使用完整分享链接打开，或在下方粘贴链接或密钥。</p>
+<form id="login"><label for="key">分享链接或密钥</label><input id="key" type="password" autocomplete="off" required><button>打开内容</button></form></main>
+<script>
+'use strict';
+const statusLine=document.querySelector('#status'),form=document.querySelector('form'),field=document.querySelector('input');
+const enc=new TextEncoder(), cache=new Map();
+async function read(k,path){
+ const response=await fetch('./'+path,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!response.ok)throw Error('load');
+ const bytes=new Uint8Array(await response.arrayBuffer());
+ return crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:enc.encode(path)},k,bytes.slice(12))
+}
+async function unlock(raw){
+ const key=raw.trim().split('#').pop().replace(/^k=/,'').split('&')[0];
+ field.value='';form.hidden=true;statusLine.textContent='正在打开…';
+ try{
+ if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('key');
+ const bits=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
+ const k=await crypto.subtle.importKey('raw',bits,'AES-GCM',false,['decrypt']);
+ const page=new TextDecoder().decode(await read(k,'data.bin'));
+ window.asset=async path=>{
+ if(!/^p\/[a-f0-9]{32}\.bin$/.test(path))throw Error('asset');
+ if(!cache.has(path))cache.set(path,read(k,path).then(b=>URL.createObjectURL(new Blob([b],{type:'image/jpeg'}))).catch(e=>{cache.delete(path);throw e}));
+ return cache.get(path)
+ };
+ history.replaceState(null,'','#k='+key);
+ const f=document.createElement('iframe');f.title='分享内容';f.srcdoc=page;document.body.replaceChildren(f);
+ }catch(err){form.hidden=false;statusLine.textContent=err.message==='key'||err.name==='OperationError'?'密钥不匹配，请检查分享链接是否完整。':'加载失败，请检查网络后再试。'}
+}
+form.onsubmit=e=>{e.preventDefault();unlock(field.value)};
+if(location.hash.length>1)unlock(location.hash);
+addEventListener('hashchange',()=>location.reload());
+</script></body></html>
